@@ -214,6 +214,49 @@ function booking_validate_day_slots(
     return $slots;
 }
 
+// Loads the appointments and unavailability rules that block slot generation for one provider/day.
+// Shared by the day_slots action and the book action so both validate against the same data.
+function booking_load_day_blockers(int $providerId, DateTimeImmutable $date): array
+{
+    $dayStart = $date->setTime(0, 0, 0);
+    $dayStartStr = $dayStart->format('Y-m-d 00:00:00');
+    $dayEndStr = $dayStart->modify('+1 day')->format('Y-m-d 00:00:00');
+    $dayKey = $dayStart->format('Y-m-d');
+
+    $db = get_db();
+
+    $stmt = $db->prepare("
+        SELECT start_time, end_time
+        FROM appointments
+        WHERE provider_id = ?
+        AND start_time < ? AND end_time > ?
+        AND status NOT IN ('cancelled', 'no_show')
+    ");
+    $stmt->execute([$providerId, $dayEndStr, $dayStartStr]);
+    $dayAppointments = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmt2 = $db->prepare("
+        SELECT start_time, end_time, day_of_week, reason, rolling_start_date, rolling_end_date
+        FROM unavailabilities
+        WHERE provider_id = ? AND type = 'recurring'
+        AND rolling_start_date <= ?
+        AND (rolling_end_date IS NULL OR rolling_end_date >= ?)
+    ");
+    $stmt2->execute([$providerId, $dayKey, $dayKey]);
+    $recurringUnavail = $stmt2->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmt3 = $db->prepare("
+        SELECT start_datetime, end_datetime, reason
+        FROM unavailabilities
+        WHERE provider_id = ? AND type = 'single'
+        AND start_datetime < ? AND end_datetime > ?
+    ");
+    $stmt3->execute([$providerId, $dayEndStr, $dayStartStr]);
+    $singleUnavail = $stmt3->fetchAll(PDO::FETCH_ASSOC);
+
+    return [$dayAppointments, $recurringUnavail, $singleUnavail];
+}
+
 function booking_build_month_view(int $providerId, int $appointmentTypeId, DateTimeImmutable $monthStart): array
 {
     $bookingSettings = get_booking_calendar_settings(); // now cached
@@ -587,40 +630,7 @@ if ($action === 'month' && $method === 'GET') {
         }
 
         $dayStart = $date->setTime(0, 0, 0);
-        $dayEnd = $dayStart->modify('+1 day');
-        $dayStartStr = $dayStart->format('Y-m-d 00:00:00');
-        $dayEndStr = $dayEnd->format('Y-m-d 00:00:00');
-
-        $db = get_db();
-
-        $stmt = $db->prepare("
-            SELECT start_time, end_time
-            FROM appointments
-            WHERE provider_id = ?
-            AND start_time < ? AND end_time > ?
-            AND status NOT IN ('cancelled', 'no_show')
-        ");
-        $stmt->execute([$providerId, $dayEndStr, $dayStartStr]);
-        $dayAppointments = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        $stmt2 = $db->prepare("
-            SELECT start_time, end_time, day_of_week, reason, rolling_start_date, rolling_end_date
-            FROM unavailabilities
-            WHERE provider_id = ? AND type = 'recurring'
-            AND rolling_start_date <= ?
-            AND (rolling_end_date IS NULL OR rolling_end_date >= ?)
-        ");
-        $stmt2->execute([$providerId, $dayStart->format('Y-m-d'), $dayStart->format('Y-m-d')]);
-        $recurringUnavail = $stmt2->fetchAll(PDO::FETCH_ASSOC);
-
-        $stmt3 = $db->prepare("
-            SELECT start_datetime, end_datetime, reason
-            FROM unavailabilities
-            WHERE provider_id = ? AND type = 'single'
-            AND start_datetime < ? AND end_datetime > ?
-        ");
-        $stmt3->execute([$providerId, $dayEndStr, $dayStartStr]);
-        $singleUnavail = $stmt3->fetchAll(PDO::FETCH_ASSOC);
+        [$dayAppointments, $recurringUnavail, $singleUnavail] = booking_load_day_blockers($providerId, $dayStart);
 
         $slots = booking_validate_day_slots($providerId, $dayStart, $appointmentTypeId, $dayAppointments, $recurringUnavail, $singleUnavail);
         booking_api_response([
@@ -721,6 +731,18 @@ if ($action === 'month' && $method === 'GET') {
             booking_api_response([
                 'error' => 'This appointment must be booked at least ' . $bookingDeadlineHours . ' hours in advance',
                 'code' => 'insufficient_booking_notice',
+            ], 422);
+        }
+
+        // The requested start must be one of the slots the slot generator actually offers.
+        // Without this, any free time inside the booking hours is accepted (e.g. 3:15 on a 45 min grid).
+        $bookingDay = $startDate->setTime(0, 0, 0);
+        [$dayAppointments, $recurringUnavail, $singleUnavail] = booking_load_day_blockers($providerId, $bookingDay);
+        $validSlots = booking_validate_day_slots($providerId, $bookingDay, $appointmentTypeId, $dayAppointments, $recurringUnavail, $singleUnavail);
+        if (!in_array($startDate->format('Y-m-d H:i:s'), array_column($validSlots, 'start'), true)) {
+            booking_api_response([
+                'error' => 'That time is no longer available. Please choose another slot.',
+                'code' => 'invalid_slot',
             ], 422);
         }
 
