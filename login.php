@@ -36,6 +36,10 @@ init_session();
       <button type="submit">Sign in</button>
       <p style="text-align: center; margin-top: 12px;"><a href="#" onclick="openForgotPasswordModal(event)">Forgot password?</a></p>
     </form>
+    <div id="passkeyLogin" hidden>
+      <button type="button" id="passkeyLoginBtn" class="secondary" style="width:100%;">🔑 Sign in with a passkey</button>
+      <p id="passkeyLoginMsg" role="alert" style="text-align:center; color:#dc2626;"></p>
+    </div>
   </article>
 </main>
 
@@ -58,6 +62,27 @@ init_session();
 </dialog>
 
 <script src="assets/js/global.js"></script>
+<script src="assets/js/passkeys.js"></script>
+<script>
+(function () {
+  if (!Passkeys.supported) return; // no support, or the page is not on HTTPS
+  const box = document.getElementById('passkeyLogin');
+  const button = document.getElementById('passkeyLoginBtn');
+  const msg = document.getElementById('passkeyLoginMsg');
+  box.hidden = false;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    msg.textContent = '';
+    try {
+      const result = await Passkeys.signIn(document.querySelector('#loginForm input[name="csrf_token"]').value);
+      window.location.href = result.redirect;
+    } catch (err) {
+      msg.textContent = Passkeys.message(err);
+      button.disabled = false;
+    }
+  });
+})();
+</script>
 <script>
 function openForgotPasswordModal(e) {
   e.preventDefault();

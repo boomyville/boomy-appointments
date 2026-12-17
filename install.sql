@@ -323,3 +323,19 @@ CREATE TABLE `customer_answers` (
 
 INSERT INTO `settings` (`setting_key`, `setting_value`) VALUES ('user_questions', '[]')
   ON DUPLICATE KEY UPDATE `setting_key` = `setting_key`;
+
+-- Passkeys for admin sign-in
+CREATE TABLE passkeys (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id INT UNSIGNED NOT NULL,
+    credential_id VARBINARY(1023) NOT NULL,
+    public_key TEXT NOT NULL,
+    sign_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    name VARCHAR(64) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_passkey_credential (credential_id),
+    KEY idx_passkey_user (user_id),
+    CONSTRAINT fk_passkey_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,1 @@
+lbuchs/WebAuthn v2.2.0 (20adb4a) https://github.com/lbuchs/WebAuthn - copied from src/, unmodified

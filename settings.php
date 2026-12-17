@@ -819,6 +819,77 @@ $reminder_email_message = get_setting('reminder_email_message', '');
         }
       });
     </script>
+    <?php if (($user['role'] ?? '') === 'admin'): ?>
+    <hr>
+    <fieldset class="field-group">
+      <legend>Passkeys</legend>
+      <p style="font-size:0.9em; color:#666;">Sign in with your fingerprint, face, device PIN or a security key instead of typing your email and password. Your password keeps working.</p>
+      <div id="passkeyList">Loading passkeys...</div>
+      <form id="passkeyForm">
+        <label for="passkey_name">Name for this passkey</label>
+        <input id="passkey_name" type="text" maxlength="64" placeholder="e.g. Work laptop">
+        <label for="passkey_password">Current password</label>
+        <input id="passkey_password" type="password" autocomplete="current-password" required>
+        <input type="hidden" id="passkey_csrf" value="<?php echo htmlspecialchars(csrf_token()); ?>">
+        <button type="submit">Add passkey</button>
+        <div id="passkeyMsg" role="alert"></div>
+      </form>
+    </fieldset>
+    <script src="assets/js/passkeys.js"></script>
+    <script>
+    (function () {
+      const list = document.getElementById('passkeyList');
+      const form = document.getElementById('passkeyForm');
+      const msg = document.getElementById('passkeyMsg');
+      const csrf = document.getElementById('passkey_csrf').value;
+
+      async function refresh() {
+        const { passkeys } = await Passkeys.call('list', { csrf_token: csrf });
+        list.textContent = passkeys.length ? '' : 'No passkeys yet.';
+        passkeys.forEach(key => {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:8px;';
+          const label = document.createElement('span');
+          label.textContent = key.name + ' (added ' + key.created + ', last used ' + key.last_used + ')';
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.textContent = 'Remove';
+          remove.style.cssText = 'width:auto; margin:0;';
+          remove.addEventListener('click', async () => {
+            if (!confirm('Remove the passkey "' + key.name + '"?')) return;
+            try {
+              await Passkeys.call('delete', { csrf_token: csrf, id: key.id });
+              await refresh();
+            } catch (err) {
+              msg.textContent = Passkeys.message(err);
+            }
+          });
+          row.append(label, remove);
+          list.append(row);
+        });
+      }
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        msg.textContent = '';
+        if (!Passkeys.supported) {
+          msg.textContent = 'This browser does not support passkeys, or the page is not on HTTPS.';
+          return;
+        }
+        try {
+          await Passkeys.register(csrf, document.getElementById('passkey_password').value, document.getElementById('passkey_name').value);
+          form.reset();
+          msg.textContent = 'Passkey added.';
+          await refresh();
+        } catch (err) {
+          msg.textContent = Passkeys.message(err);
+        }
+      });
+
+      refresh().catch(err => { list.textContent = Passkeys.message(err); });
+    })();
+    </script>
+    <?php endif; ?>
   </section>
 <!-- SESSIONS TAB -->
 <section id="tab-sessions" class="tab-panel">
