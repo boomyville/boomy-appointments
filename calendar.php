@@ -2206,6 +2206,29 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
       syncNotesVisibility(notesExpanded);
     }
 
+    // What the edit form held when it was opened, so Close only prompts after a real change
+    let editFormSnapshot = null;
+
+    function getBookingFormState() {
+      const val = el => el ? el.value.trim() : '';
+      return {
+        start: val(bookingStart),
+        end: val(bookingEnd),
+        provider: val(providerSelect),
+        type: val(appointmentTypeSelect),
+        status: val(appointmentStatusSelect),
+        notes: val(bookingNotes),
+        answers: JSON.stringify(collectBookingAnswers()),
+        customerMode: currentCustomerMode,
+        customerId: val(selectedCustomerId),
+        newCustomer: [newCustomerFirstName, newCustomerLastName, newCustomerDob, newCustomerGender, newCustomerEmail, newCustomerMobile].map(val).join('|')
+      };
+    }
+
+    function hasUnsavedEditChanges() {
+      return !editFormSnapshot || JSON.stringify(getBookingFormState()) !== JSON.stringify(editFormSnapshot);
+    }
+
     function openBookingModal(startDate, endDate, options = {}) {
       const calendar = window.calendarInstance;
       const mode = options.mode || 'draft';
@@ -2298,6 +2321,8 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
       }
 
       setTimeout(checkTimeSlotConflicts, 50);
+
+      editFormSnapshot = mode === 'edit' ? getBookingFormState() : null;
 
       if (typeof bookingModal.showModal === 'function') {
         bookingModal.showModal();
@@ -3400,6 +3425,11 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
 
       await calendar.refetchEvents();
       syncAppointmentStatusUI(normalizedStatus);
+      // These fields are now saved. Answers and new customer details are not sent here.
+      if (editFormSnapshot) {
+        const current = getBookingFormState();
+        ['start', 'end', 'provider', 'type', 'status', 'notes', 'customerId'].forEach(key => { editFormSnapshot[key] = current[key]; });
+      }
       return true;
     }
 
@@ -4015,6 +4045,10 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
       const modalMode = bookingModal.getAttribute('data-mode');
       
       if (modalMode === 'edit') {
+        if (!hasUnsavedEditChanges()) {
+          executeForcedModalShutdown();
+          return;
+        }
         if (typeof closeConfirmationModal.showModal === 'function') {
           closeConfirmationModal.showModal();
         } else {
