@@ -551,6 +551,40 @@ try {
         exit;
     }
 
+    if ($action === 'email_logs') {
+        if (empty($_SESSION['user']['role']) || $_SESSION['user']['role'] !== 'admin') {
+            http_response_code(403);
+            echo json_encode(['error' => 'forbidden']);
+            exit;
+        }
+        if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+            http_response_code(405);
+            echo json_encode(['error' => 'method not allowed']);
+            exit;
+        }
+        $db = get_db();
+        $db->exec("CREATE TABLE IF NOT EXISTS email_logs (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            recipient VARCHAR(254) NOT NULL,
+            subject VARCHAR(255) NOT NULL DEFAULT '',
+            status VARCHAR(16) NOT NULL DEFAULT 'sent',
+            error_message VARCHAR(500) NULL,
+            sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_email_logs_sent_at (sent_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        // Remove expired entries only when an administrator loads/refreshes Logs.
+        $db->exec('DELETE FROM email_logs WHERE sent_at < (NOW() - INTERVAL 30 DAY)');
+        $stmt = $db->query(
+            'SELECT id, recipient, subject, status, error_message, sent_at
+             FROM email_logs
+             ORDER BY sent_at DESC, id DESC
+             LIMIT 1000'
+        );
+        echo json_encode(['ok' => true, 'logs' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'retention_days' => 30]);
+        exit;
+    }
+
     if ($action === 'login_attempts') {
         $db = get_db(); 
         if (empty($_SESSION['user']['role']) || $_SESSION['user']['role'] !== 'admin') {

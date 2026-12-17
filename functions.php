@@ -1194,6 +1194,7 @@ function send_email(string $to_email, string $subject, string $body_html, string
 {
     // If basic email configuration isn't present, silently skip sending
     if (!email_is_configured()) {
+        record_email_log($to_email, $subject, 'failed', 'Email transport is not configured');
         return false;
     }
     // Get SMTP settings from database
@@ -1254,16 +1255,19 @@ function send_email(string $to_email, string $subject, string $body_html, string
         $debug[] = "  - wget https://raw.githubusercontent.com/PHPMailer/PHPMailer/master/src/PHPMailer.php -O phpmailer/PHPMailer.php";
         $debug[] = "  - wget https://raw.githubusercontent.com/PHPMailer/PHPMailer/master/src/SMTP.php -O phpmailer/SMTP.php";
         $debug[] = "  - wget https://raw.githubusercontent.com/PHPMailer/PHPMailer/master/src/Exception.php -O phpmailer/Exception.php";
+        record_email_log($to_email, $subject, 'failed', 'PHPMailer library not found');
         return $debug;
     }
     
     // Validate SMTP settings
     if (!$smtp_host) {
         $debug[] = "❌ ERROR: SMTP Host not configured";
+        record_email_log($to_email, $subject, 'failed', 'SMTP host not configured');
         return $debug;
     }
     if (!$mail_from_address) {
         $debug[] = "❌ ERROR: From email address not configured";
+        record_email_log($to_email, $subject, 'failed', 'From email address not configured');
         return $debug;
     }
     
@@ -1305,14 +1309,44 @@ function send_email(string $to_email, string $subject, string $body_html, string
         $debug[] = "Sending email...";
         if ($mail->send()) {
             $debug[] = "✓ Email sent successfully";
+            record_email_log($to_email, $subject, 'sent');
             return true;
         } else {
             $debug[] = "❌ ERROR: " . $mail->ErrorInfo;
+            record_email_log($to_email, $subject, 'failed', $mail->ErrorInfo);
             return $debug;
         }
     } catch (\Exception $e) {
         $debug[] = "❌ EXCEPTION: " . $e->getMessage();
+        record_email_log($to_email, $subject, 'failed', $e->getMessage());
         return $debug;
+    }
+}
+
+function record_email_log(string $recipient, string $subject, string $status, ?string $error = null): void
+{
+    try {
+        $db = get_db();
+        $db->exec("CREATE TABLE IF NOT EXISTS email_logs (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            recipient VARCHAR(254) NOT NULL,
+            subject VARCHAR(255) NOT NULL DEFAULT '',
+            status VARCHAR(16) NOT NULL DEFAULT 'sent',
+            error_message VARCHAR(500) NULL,
+            sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_email_logs_sent_at (sent_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $stmt = $db->prepare('INSERT INTO email_logs (recipient, subject, status, error_message, sent_at) VALUES (?, ?, ?, ?, NOW())');
+        $stmt->execute([
+            substr(trim($recipient), 0, 254),
+            substr(trim($subject), 0, 255),
+            $status === 'sent' ? 'sent' : 'failed',
+            $error !== null ? substr(trim($error), 0, 500) : null,
+        ]);
+    } catch (Throwable $e) {
+        // Logging must never interfere with the email or appointment operation.
+        error_log('Email log write failed: ' . $e->getMessage());
     }
 }
 

@@ -4,3 +4,4 @@ manager.php
 /design
 vendor/
 .phpunit.cache/
+*.patch

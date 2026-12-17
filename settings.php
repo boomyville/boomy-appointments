@@ -175,6 +175,7 @@ $reminder_email_message = get_setting('reminder_email_message', '');
     <button class="tab" data-tab="sessions" role="tab">Sessions</button>
     <button class="tab" data-tab="phpmailer" role="tab">PHPMailer</button>
     <button class="tab" data-tab="login_attempts" role="tab">Login Attempts</button>
+    <button class="tab" data-tab="logs" role="tab">Logs</button>
     <button class="tab" data-tab="theme" role="tab">Theme</button>
   </nav>
 
@@ -1003,6 +1004,17 @@ $reminder_email_message = get_setting('reminder_email_message', '');
     <div id="attemptsPagination" style="margin-top:12px;"></div>
   </section>
 
+  <!-- EMAIL LOGS TAB -->
+  <section id="tab-logs" class="tab-panel">
+    <h2>Email Logs</h2>
+    <p>Emails sent by the application, including booking, appointment changes, cancellations and reminders. Records are retained for 30 days.</p>
+    <div style="display:flex; gap:8px; align-items:center; margin-bottom:12px;">
+      <button type="button" id="refreshEmailLogsBtn">Refresh</button>
+      <span id="emailLogsMsg" aria-live="polite"></span>
+    </div>
+    <div id="emailLogsTable" style="overflow-x:auto;"></div>
+  </section>
+
 </main>
 <script src="assets/js/global.js"></script>
 <script>
@@ -1013,7 +1025,52 @@ document.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', (
   btn.classList.add('active');
   const t = btn.getAttribute('data-tab');
   document.getElementById('tab-' + t).classList.add('active');
+  if (t === 'logs') loadEmailLogs();
 }));
+
+async function loadEmailLogs() {
+  const container = document.getElementById('emailLogsTable');
+  const message = document.getElementById('emailLogsMsg');
+  if (!container || !message) return;
+  message.textContent = 'Loading...';
+  container.textContent = '';
+  try {
+    const response = await fetch('settings_api.php?action=email_logs', {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'Accept': 'application/json' }
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to load logs');
+    const logs = Array.isArray(data.logs) ? data.logs : [];
+    message.textContent = logs.length
+      ? logs.length + ' email record(s) from the last 30 days.'
+      : 'No email records in the last 30 days.';
+    if (!logs.length) return;
+    const table = document.createElement('table');
+    table.style.width = '100%';
+    table.innerHTML = '<thead><tr><th>Date / time</th><th>Recipient</th><th>Subject</th><th>Status</th><th>Error</th></tr></thead>';
+    const tbody = document.createElement('tbody');
+    logs.forEach(log => {
+      const row = document.createElement('tr');
+      [log.sent_at, log.recipient, log.subject, log.status, log.error_message || ''].forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value == null ? '' : String(value);
+        row.appendChild(cell);
+      });
+      tbody.appendChild(row);
+    });
+    table.appendChild(tbody);
+    container.appendChild(table);
+  } catch (error) {
+    message.textContent = 'Unable to load email logs: ' + error.message;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const refresh = document.getElementById('refreshEmailLogsBtn');
+  if (refresh) refresh.addEventListener('click', loadEmailLogs);
+});
 
 // When date format changes, update server time display
 const dateFormatSelect = document.getElementById('date_format');
