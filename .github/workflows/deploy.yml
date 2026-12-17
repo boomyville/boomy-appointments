@@ -71,6 +71,7 @@ jobs:
             --exclude='/config.php' --exclude='/adminer.php' --exclude='/manager.php' --exclude='/design/' \
             --exclude='/README.md' --exclude='/install.sql' --exclude='/config_sample.php' --exclude='/application' \
             --exclude='/tests/' --exclude='/composer.json' --exclude='/composer.lock' --exclude='/phpunit.xml.dist' --exclude='/vendor/' --exclude='/.phpunit.cache/' \
+            --exclude='/e2e/' --exclude='/package.json' --exclude='/playwright.config.js' \
             -e "ssh -i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
             ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/")
           
@@ -92,7 +93,7 @@ jobs:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
           ssh -i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            $DEPLOY_USER@$DEPLOY_HOST "sudo chown -R 1000:1000 $DEPLOY_PATH"
+            $DEPLOY_USER@$DEPLOY_HOST "sudo chown -R $DEPLOY_USER: $DEPLOY_PATH"
 
       - name: Build Deployment Summary
         if: always()
