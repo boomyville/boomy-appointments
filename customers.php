@@ -636,7 +636,9 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
 
         // 1. Full Name Column
         const bookingClass = c.booking_profile === 'online_only' ? ' customer-name-online' : (c.booking_profile === 'mixed' ? ' customer-name-mixed' : '');
-        let html = `<td data-label="Full Name" class="${bookingClass.trim()}">${escapeHtml(c.full_name)}</td>`;
+        const bookingTip = c.booking_profile === 'online_only' ? 'Online customer: all bookings made online' : (c.booking_profile === 'mixed' ? 'Mixed customer: has both online and staff (or unknown source) bookings' : '');
+        const nameHtml = bookingTip ? `<span title="${bookingTip}">${escapeHtml(c.full_name)}</span>` : escapeHtml(c.full_name);
+        let html = `<td data-label="Full Name" class="${bookingClass.trim()}">${nameHtml}</td>`;
         
         // 2. Date of Birth Column (Conditional)
         if (isDobColumnVisible) {
