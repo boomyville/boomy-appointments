@@ -598,10 +598,11 @@ try {
             $page = max(1, (int)($_GET['page'] ?? 1));
             $per = 50;
             $offset = ($page - 1) * $per;
+            ensure_login_attempt_schema($db);
             $stmt = $db->prepare('SELECT COUNT(*) AS c FROM login_attempts');
             $stmt->execute();
             $total = (int)$stmt->fetchColumn();
-            $stmt = $db->prepare('SELECT id, attempted_at, ip_address, username, success, user_agent FROM login_attempts ORDER BY attempted_at DESC LIMIT ? OFFSET ?');
+            $stmt = $db->prepare('SELECT id, attempted_at, ip_address, username, success, user_agent, method FROM login_attempts ORDER BY attempted_at DESC LIMIT ? OFFSET ?');
             $stmt->bindValue(1, $per, PDO::PARAM_INT);
             $stmt->bindValue(2, $offset, PDO::PARAM_INT);
             $stmt->execute();

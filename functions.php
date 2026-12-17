@@ -894,15 +894,31 @@ function rate_limit_hit(string $bucket, string $key, int $maxHits, int $windowSe
  * Too many failed logins? Limits: 5 failures per IP+email and 20 failures per IP in 15 minutes.
  * Keyed on IP so a stranger cannot lock the real admin out of their own account.
  */
-function login_attempts_exceeded(string $email): bool
+function ensure_login_attempt_schema(PDO $db): void
+{
+    static $checked = false;
+    if ($checked) return;
+    if (!$db->query("SHOW COLUMNS FROM login_attempts LIKE 'method'")->fetch()) {
+        $db->exec("ALTER TABLE login_attempts ADD COLUMN method VARCHAR(16) NOT NULL DEFAULT 'password'");
+    }
+    $checked = true;
+}
+
+function login_attempts_exceeded(string $email, string $method = 'password'): bool
 {
     try {
         $db = get_db();
+        ensure_login_attempt_schema($db);
         $ip = get_client_ip();
         $window = '(NOW() - INTERVAL 15 MINUTE)';
 
-        $stmt = $db->prepare("SELECT COUNT(*) FROM login_attempts WHERE success = 0 AND ip_address = ? AND username = ? AND attempted_at > $window");
-        $stmt->execute([$ip, $email]);
+        if ($method === 'passkey') {
+            $stmt = $db->prepare("SELECT COUNT(*) FROM login_attempts WHERE success = 0 AND ip_address = ? AND method = 'passkey' AND attempted_at > $window");
+            $stmt->execute([$ip]);
+        } else {
+            $stmt = $db->prepare("SELECT COUNT(*) FROM login_attempts WHERE success = 0 AND ip_address = ? AND username = ? AND method = 'password' AND attempted_at > $window");
+            $stmt->execute([$ip, $email]);
+        }
         if ((int) $stmt->fetchColumn() >= 5) {
             return true;
         }
@@ -917,14 +933,15 @@ function login_attempts_exceeded(string $email): bool
 }
 
 // Insert a login attempt record
-function insert_login_attempt(?string $username, bool $success): void
+function insert_login_attempt(?string $username, bool $success, string $method = 'password'): void
 {
     try {
         $db = get_db();
-        $stmt = $db->prepare('INSERT INTO login_attempts (ip_address, username, success, user_agent) VALUES (?, ?, ?, ?)');
+        ensure_login_attempt_schema($db);
+        $stmt = $db->prepare('INSERT INTO login_attempts (ip_address, username, success, user_agent, method) VALUES (?, ?, ?, ?, ?)');
         $ip = get_client_ip();
         $ua = $_SERVER['HTTP_USER_AGENT'] ?? null;
-        $stmt->execute([$ip ?: null, $username ?: null, $success ? 1 : 0, $ua]);
+        $stmt->execute([$ip ?: null, $username ?: null, $success ? 1 : 0, $ua, $method]);
     } catch (Throwable $e) {
         // swallow errors; logging should not break auth
     }

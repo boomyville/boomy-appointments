@@ -127,11 +127,12 @@ try {
     }
 
     if ($action === 'login_verify') {
-        if (login_attempts_exceeded('passkey')) {
+        if (login_attempts_exceeded('', 'passkey')) {
             header('Retry-After: 900');
             passkey_respond(['error' => 'Too many failed login attempts. Please wait 15 minutes and try again.'], 429);
         }
         $pending = passkey_take_challenge('passkey_login');
+        $row = null;
         try {
             $stmt = $db->prepare('SELECT p.id AS passkey_id, p.public_key, p.sign_count, u.id, u.email, u.full_name, u.role
                 FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.credential_id = ?');
@@ -156,14 +157,15 @@ try {
                 true
             );
         } catch (Throwable $e) {
-            insert_login_attempt('passkey', false);
+            // Name the account when the passkey is one we know
+            insert_login_attempt($row ? $row['email'] : '(unknown passkey)', false, 'passkey');
             error_log('Passkey sign-in failed: ' . $e->getMessage());
             passkey_respond(['error' => 'That passkey was not accepted. Sign in with your password instead.'], 401);
         }
 
         $db->prepare('UPDATE passkeys SET sign_count = ?, last_used_at = NOW() WHERE id = ?')
             ->execute([(int) ($server->getSignatureCounter() ?? 0), $row['passkey_id']]);
-        insert_login_attempt($row['email'], true);
+        insert_login_attempt($row['email'], true, 'passkey');
         session_regenerate_id(true);
         $_SESSION['user'] = [
             'id' => (int) $row['id'],

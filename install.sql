@@ -64,6 +64,7 @@ CREATE TABLE `login_attempts` (
   `username` VARCHAR(191) NULL,
   `success` TINYINT(1) NOT NULL DEFAULT 0,
   `user_agent` VARCHAR(1024) NULL,
+  `method` VARCHAR(16) NOT NULL DEFAULT 'password',
   PRIMARY KEY (`id`),
   KEY `idx_login_attempts_time` (`attempted_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1336,12 +1336,13 @@ async function loadLoginAttempts(page = 1) {
     if (!rows.length) {
       container.innerHTML = '<p>No login attempts recorded.</p>';
     } else {
-      let html = '<table><thead><tr><th>Time</th><th>IP</th><th>Username</th><th>Success</th><th>User Agent</th></tr></thead><tbody>';
+      let html = '<table><thead><tr><th>Time</th><th>IP</th><th>Username</th><th>Method</th><th>Success</th><th>User Agent</th></tr></thead><tbody>';
       rows.forEach(r => {
         html += '<tr>' +
           '<td>' + (r.attempted_at || '') + '</td>' +
-          '<td>' + (r.ip_address || '') + '</td>' +
-          '<td>' + (r.username || '') + '</td>' +
+          '<td>' + htmlspecialchars(r.ip_address || '') + '</td>' +
+          '<td>' + htmlspecialchars(r.username || '') + '</td>' +
+          '<td>' + (r.method === 'passkey' ? 'Passkey' : 'Password') + '</td>' +
           '<td>' + (r.success == 1 ? '<span style="color:green;">✓</span>' : '<span style="color:red;">✗</span>') + '</td>' +
           '<td>' + (r.user_agent ? htmlspecialchars(r.user_agent) : '') + '</td>' +
           '</tr>';
