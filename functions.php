@@ -3,12 +3,64 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
 
+// Never show PHP warnings / notices to visitors: they leak file paths and corrupt JSON responses.
+// They still go to the error log. Put define('APP_DEBUG', true); in config.php on a development machine to see them.
+if (!(defined('APP_DEBUG') && APP_DEBUG)) {
+    ini_set('display_errors', '0');
+    ini_set('display_startup_errors', '0');
+}
+ini_set('log_errors', '1');
+
+/**
+ * Decode a JSON request body into an array and make it safe to cast to strings / ints.
+ * Clients can send arrays or objects where we expect text ({"customer_email": [1]}); casting those with
+ * (string) raises "Array to string conversion". Any array value whose key is not listed in $arrayKeys
+ * becomes '' (which the normal "required field" validation then rejects).
+ */
+function normalize_json_input($raw, array $arrayKeys = []): array
+{
+    if (!is_string($raw) || $raw === '') {
+        return [];
+    }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        return [];
+    }
+    foreach ($data as $key => $value) {
+        if (is_array($value) && !in_array($key, $arrayKeys, true)) {
+            $data[$key] = '';
+        }
+    }
+    return $data;
+}
+
+/**
+ * Is the visitor talking to us over HTTPS? Behind a TLS-terminating reverse proxy (SWAG, nginx, Cloudflare)
+ * PHP only sees plain HTTP, so $_SERVER['HTTPS'] is empty and the session cookie would silently lose its
+ * Secure flag. X-Forwarded-Proto is honoured only when the direct peer is a trusted proxy.
+ */
+function request_is_https(): bool
+{
+    if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443) {
+        return true;
+    }
+    $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    if ($remote !== '' && is_trusted_proxy_ip($remote)) {
+        $proto = strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
+        return $proto === 'https';
+    }
+    return false;
+}
+
 // Session hardening and initialization
 function init_session(): void
 {
     if (session_status() === PHP_SESSION_NONE) {
         // Harden session cookie params
-        $secure = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+        $secure = request_is_https();
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => '/',
@@ -1710,6 +1762,7 @@ function build_theme_css(array $theme): string
 function render_theme_head(): void
 {
     try {
+        echo '<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">' . "\n";
         $theme = get_theme_settings();
         if (isset($theme['custom']['theme_font'])) {
             $google = theme_font_options()[$theme['values']['theme_font']]['google'] ?? null;
@@ -1854,18 +1907,17 @@ function build_same_day_appointments_email_block(array $appointment, bool $withA
     $esc = fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
     $rows = $others;
 
-    if ($withActions) {
-        $timezone = new DateTimeZone(get_app_timezone_name());
-        $customer = get_customer_by_id((int) ($appointment['customer_id'] ?? 0));
-        $current = describe_same_day_appointment(
-            array_merge($appointment, ['full_name' => $customer['full_name'] ?? '']),
-            new DateTimeImmutable('now', $timezone),
-            $timezone
-        );
-        $current['is_current'] = true;
-        $rows[] = $current;
-        usort($rows, fn(array $a, array $b): int => strcmp($a['start_time'], $b['start_time']) ?: ($a['id'] <=> $b['id']));
-    }
+    // Always include the current appointment in the daily summary so it's a complete schedule
+    $timezone = new DateTimeZone(get_app_timezone_name());
+    $customer = get_customer_by_id((int) ($appointment['customer_id'] ?? 0));
+    $current = describe_same_day_appointment(
+        array_merge($appointment, ['full_name' => $customer['full_name'] ?? '']),
+        new DateTimeImmutable('now', $timezone),
+        $timezone
+    );
+    $current['is_current'] = true;
+    $rows[] = $current;
+    usort($rows, fn(array $a, array $b): int => strcmp($a['start_time'], $b['start_time']) ?: ($a['id'] <=> $b['id']));
 
     $dayLabel = format_app_datetime((string) $appointment['start_time'], 'l j F Y');
     $actionable = array_values(array_filter($rows, fn(array $r): bool => $r['can_delete']));
@@ -1877,9 +1929,9 @@ function build_same_day_appointments_email_block(array $appointment, bool $withA
 
     $intro = $withActions
         ? 'More than one appointment is booked with this email address on ' . $dayLabel . '. You can confirm or delete them individually or all together.'
-        : 'Other appointments are already booked with this email address on ' . $dayLabel . '.';
+        : 'Summary of all appointments associated with this email address on ' . $dayLabel . ':';
 
-    $html = '<h3>' . $esc($withActions ? 'Your appointments on ' . $dayLabel : 'Other appointments on ' . $dayLabel) . '</h3>'
+    $html = '<h3>' . $esc('Appointments on ' . $dayLabel) . '</h3>'
         . '<p>' . $esc($intro) . '</p>'
         . '<table role="presentation" style="border-collapse:collapse;width:100%;">';
     $plain = $intro . "\n\n";
@@ -2239,6 +2291,24 @@ function get_customer_field_settings(): array
     ];
 }
 
+/**
+ * Whole calendar days between the day an appointment was booked and today, in the clinic's time zone.
+ * Booked today = 0, booked yesterday = 1 and so on. $createdTs is a Unix timestamp (use
+ * UNIX_TIMESTAMP(created_at) in SQL, which is correct whatever time zone the database runs in).
+ * Returns null when the timestamp is missing; a booking "from the future" (clock skew) counts as 0.
+ */
+function appointment_days_since_created($createdTs, ?DateTimeImmutable $now = null): ?int
+{
+    if ($createdTs === null || $createdTs === '' || !is_numeric($createdTs)) {
+        return null;
+    }
+    $tz = new DateTimeZone(get_app_timezone_name());
+    $createdDay = (new DateTimeImmutable('@' . (int) $createdTs))->setTimezone($tz)->setTime(0, 0);
+    $today = ($now ?? new DateTimeImmutable('now', $tz))->setTimezone($tz)->setTime(0, 0);
+
+    return max(0, (int) $createdDay->diff($today)->format('%r%a'));
+}
+
 function get_booking_calendar_settings(): array
 {
     static $cache = null;
@@ -2258,6 +2328,7 @@ function get_booking_calendar_settings(): array
         'start_time' => (string) get_setting('booking_start_time', '09:00'),
         'end_time' => (string) get_setting('booking_end_time', '21:00'),
         'show_now_indicator' => (bool) (int) get_setting('booking_show_now_indicator', '1'),
+        'show_days_since_booked' => (bool) (int) get_setting('booking_show_days_since_booked', '0'),
         'snap_minutes' => (int) get_setting('booking_snap_minutes', '15'),
     ];
     return $cache;

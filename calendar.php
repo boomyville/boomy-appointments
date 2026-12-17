@@ -17,7 +17,7 @@ try {
   $db = get_db();
 
   try {
-    $stmt = $db->query("SELECT id, full_name, email, role, is_active, bookable FROM users WHERE role IS NOT NULL AND role <> '' AND role <> 'customer' ORDER BY full_name ASC, id ASC");
+    $stmt = $db->query("SELECT id, full_name, email, role, is_active, bookable FROM users WHERE role IN ('admin', 'provider') AND is_active = 1 ORDER BY full_name ASC, id ASC");
     $providers = $stmt->fetchAll(PDO::FETCH_ASSOC);
   } catch (Throwable $e) {
     $providers = [];
@@ -421,6 +421,18 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
       z-index: 10;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .booking-event__age {
+      position: absolute;
+      bottom: 3px;
+      left: 6px;
+      font-size: 0.65rem;
+      font-weight: 800;
+      line-height: 1;
+      opacity: 0.85;
+      pointer-events: none;
+      z-index: 9;
     }
 
     .fc-status-cycler-dot:hover {
@@ -2425,6 +2437,11 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
         title.className = 'booking-event__title';
         title.textContent = arg.event.extendedProps.customer_name || arg.event.title || 'Appointment';
 
+        if (String(arg.event.extendedProps.booking_source || '').toLowerCase() === 'online') {
+          // Uses the Secondary theme color set in settings.php, with a fallback
+          title.style.color = 'var(--accent-2, var(--theme-secondary, #10b981))';
+        }
+
         const status = document.createElement('div');
         status.className = 'booking-event__status';
         status.textContent = String(arg.event.extendedProps.status || 'booked').replace(/_/g, ' ');
@@ -2541,6 +2558,16 @@ function render_customer_field_label(string $label, array $fieldSettings): strin
         wrapper.appendChild(title);
         wrapper.appendChild(status);
         wrapper.appendChild(statusDot);
+
+        // Optional (Settings > Booking): days since the appointment was booked. Booked today shows nothing.
+        const daysSinceBooked = Number(arg.event.extendedProps.days_since_booked);
+        if (bookingCalendarSettings.show_days_since_booked && Number.isFinite(daysSinceBooked) && daysSinceBooked > 0) {
+          const ageBadge = document.createElement('div');
+          ageBadge.className = 'booking-event__age';
+          ageBadge.textContent = String(daysSinceBooked);
+          ageBadge.setAttribute('title', 'Booked ' + daysSinceBooked + (daysSinceBooked === 1 ? ' day' : ' days') + ' ago');
+          wrapper.appendChild(ageBadge);
+        }
         
         return { domNodes: [wrapper] };
       },

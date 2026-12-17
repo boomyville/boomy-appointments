@@ -214,6 +214,49 @@ function booking_validate_day_slots(
     return $slots;
 }
 
+// Loads the appointments and unavailability rules that block slot generation for one provider/day.
+// Shared by the day_slots action and the book action so both validate against the same data.
+function booking_load_day_blockers(int $providerId, DateTimeImmutable $date): array
+{
+    $dayStart = $date->setTime(0, 0, 0);
+    $dayStartStr = $dayStart->format('Y-m-d 00:00:00');
+    $dayEndStr = $dayStart->modify('+1 day')->format('Y-m-d 00:00:00');
+    $dayKey = $dayStart->format('Y-m-d');
+
+    $db = get_db();
+
+    $stmt = $db->prepare("
+        SELECT start_time, end_time
+        FROM appointments
+        WHERE provider_id = ?
+        AND start_time < ? AND end_time > ?
+        AND status NOT IN ('cancelled', 'no_show')
+    ");
+    $stmt->execute([$providerId, $dayEndStr, $dayStartStr]);
+    $dayAppointments = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmt2 = $db->prepare("
+        SELECT start_time, end_time, day_of_week, reason, rolling_start_date, rolling_end_date
+        FROM unavailabilities
+        WHERE provider_id = ? AND type = 'recurring'
+        AND rolling_start_date <= ?
+        AND (rolling_end_date IS NULL OR rolling_end_date >= ?)
+    ");
+    $stmt2->execute([$providerId, $dayKey, $dayKey]);
+    $recurringUnavail = $stmt2->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmt3 = $db->prepare("
+        SELECT start_datetime, end_datetime, reason
+        FROM unavailabilities
+        WHERE provider_id = ? AND type = 'single'
+        AND start_datetime < ? AND end_datetime > ?
+    ");
+    $stmt3->execute([$providerId, $dayEndStr, $dayStartStr]);
+    $singleUnavail = $stmt3->fetchAll(PDO::FETCH_ASSOC);
+
+    return [$dayAppointments, $recurringUnavail, $singleUnavail];
+}
+
 function booking_build_month_view(int $providerId, int $appointmentTypeId, DateTimeImmutable $monthStart): array
 {
     $bookingSettings = get_booking_calendar_settings(); // now cached
@@ -442,22 +485,27 @@ function booking_send_verification_email(array $appointment, array $provider, ar
     $providerName = format_appointment_person_name($provider) ?: 'Selected provider';
     $startDate = format_app_datetime((string) ($appointment['start_time'] ?? ''));
     $appointmentTypeName = trim((string) ($appointmentType['name'] ?? 'Appointment'));
-    $reasonLine = count($matches) > 1 ? 'We found multiple customer profiles that share this contact.' : 'We need one more step before the booking can be completed.';
+    $reasonLine = count($matches) > 1 
+        ? 'We found multiple customer profiles that share this contact.' 
+        : 'We need one more step before the booking can be completed.';
 
     $sameDay = build_same_day_appointments_email_block($appointment, false);
 
     $subject = 'Appointment confirmation required for ' . $siteName;
-    $bodyHtml = '<h2>Appointment confirmation required</h2>'
+    $bodyHtml = '<h2>Your new appointment is awaiting verification</h2>'
         . '<p>' . htmlspecialchars($reasonLine, ENT_QUOTES, 'UTF-8') . '</p>'
+        . '<h3>Appointment to verify</h3>'
         . '<ul>'
         . '<li><strong>Appointment type:</strong> ' . htmlspecialchars($appointmentTypeName, ENT_QUOTES, 'UTF-8') . '</li>'
         . '<li><strong>Provider:</strong> ' . htmlspecialchars($providerName, ENT_QUOTES, 'UTF-8') . '</li>'
         . '<li><strong>Start time:</strong> ' . htmlspecialchars($startDate, ENT_QUOTES, 'UTF-8') . '</li>'
         . '</ul>'
         . $sameDay['html']
-        . '<p><a href="' . htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') . '" style="background:' . theme_email_primary() . ';color:#fff;display:inline-block;padding:12px 20px;border-radius:' . theme_email_radius('pill', '999px') . ';text-decoration:none;font-weight:700;">Verify customer details</a></p>';
+        . '<p><a href="' . htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') . '" style="background:' . theme_email_primary() . ';color:#fff;display:inline-block;padding:12px 20px;border-radius:' . theme_email_radius('pill', '999px') . ';text-decoration:none;font-weight:700;">Verify and complete this booking</a></p>';
 
-    $bodyPlain = "Appointment confirmation required for {$siteName}\n\n{$reasonLine}\n\nAppointment type: {$appointmentTypeName}\nProvider: {$providerName}\nStart time: {$startDate}\n\n" . $sameDay['plain'] . "Verify customer details: {$verifyUrl}\n";
+    $bodyPlain = "Your new appointment is awaiting verification - {$siteName}\n\n{$reasonLine}\n\nAPPOINTMENT TO VERIFY\nAppointment type: {$appointmentTypeName}\nProvider: {$providerName}\nStart time: {$startDate}\n\n" 
+        . $sameDay['plain'] 
+        . "Verify and complete this booking: {$verifyUrl}\n";
 
     $customer = get_customer_by_id((int) ($appointment['customer_id'] ?? 0));
     $recipient = trim((string) ($customer['email'] ?? ''));
@@ -582,40 +630,7 @@ if ($action === 'month' && $method === 'GET') {
         }
 
         $dayStart = $date->setTime(0, 0, 0);
-        $dayEnd = $dayStart->modify('+1 day');
-        $dayStartStr = $dayStart->format('Y-m-d 00:00:00');
-        $dayEndStr = $dayEnd->format('Y-m-d 00:00:00');
-
-        $db = get_db();
-
-        $stmt = $db->prepare("
-            SELECT start_time, end_time
-            FROM appointments
-            WHERE provider_id = ?
-            AND start_time < ? AND end_time > ?
-            AND status NOT IN ('cancelled', 'no_show')
-        ");
-        $stmt->execute([$providerId, $dayEndStr, $dayStartStr]);
-        $dayAppointments = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        $stmt2 = $db->prepare("
-            SELECT start_time, end_time, day_of_week, reason, rolling_start_date, rolling_end_date
-            FROM unavailabilities
-            WHERE provider_id = ? AND type = 'recurring'
-            AND rolling_start_date <= ?
-            AND (rolling_end_date IS NULL OR rolling_end_date >= ?)
-        ");
-        $stmt2->execute([$providerId, $dayStart->format('Y-m-d'), $dayStart->format('Y-m-d')]);
-        $recurringUnavail = $stmt2->fetchAll(PDO::FETCH_ASSOC);
-
-        $stmt3 = $db->prepare("
-            SELECT start_datetime, end_datetime, reason
-            FROM unavailabilities
-            WHERE provider_id = ? AND type = 'single'
-            AND start_datetime < ? AND end_datetime > ?
-        ");
-        $stmt3->execute([$providerId, $dayEndStr, $dayStartStr]);
-        $singleUnavail = $stmt3->fetchAll(PDO::FETCH_ASSOC);
+        [$dayAppointments, $recurringUnavail, $singleUnavail] = booking_load_day_blockers($providerId, $dayStart);
 
         $slots = booking_validate_day_slots($providerId, $dayStart, $appointmentTypeId, $dayAppointments, $recurringUnavail, $singleUnavail);
         booking_api_response([
@@ -629,7 +644,7 @@ if ($action === 'month' && $method === 'GET') {
     }
 
     if ($action === 'customer_check' && $method === 'POST') {
-        $data = json_decode(file_get_contents('php://input'), true) ?? [];
+        $data = normalize_json_input(file_get_contents('php://input'), ['answers']);
         $token = (string) ($data['csrf_token'] ?? '');
         if (!verify_csrf_token($token)) booking_api_response(['error' => 'csrf'], 400);
         booking_throttle('book_cust_check', 10, 600);
@@ -678,10 +693,10 @@ if ($action === 'month' && $method === 'GET') {
     }
 
     if ($action === 'create' && $method === 'POST') {
-        $data = json_decode(file_get_contents('php://input'), true) ?? [];
+        $data = normalize_json_input(file_get_contents('php://input'), ['answers']);
         $token = (string) ($data['csrf_token'] ?? '');
         if (!verify_csrf_token($token)) booking_api_response(['error' => 'csrf'], 400);
-        booking_throttle('book_create', 10, 3600);
+        booking_throttle('book_create', 30, 3600);
 
         $providerId = (int) ($data['provider_id'] ?? 0);
         $appointmentTypeId = (int) ($data['appointment_type_id'] ?? 0);
@@ -719,6 +734,18 @@ if ($action === 'month' && $method === 'GET') {
             ], 422);
         }
 
+        // The requested start must be one of the slots the slot generator actually offers.
+        // Without this, any free time inside the booking hours is accepted (e.g. 3:15 on a 45 min grid).
+        $bookingDay = $startDate->setTime(0, 0, 0);
+        [$dayAppointments, $recurringUnavail, $singleUnavail] = booking_load_day_blockers($providerId, $bookingDay);
+        $validSlots = booking_validate_day_slots($providerId, $bookingDay, $appointmentTypeId, $dayAppointments, $recurringUnavail, $singleUnavail);
+        if (!in_array($startDate->format('Y-m-d H:i:s'), array_column($validSlots, 'start'), true)) {
+            booking_api_response([
+                'error' => 'That time is no longer available. Please choose another slot.',
+                'code' => 'invalid_slot',
+            ], 422);
+        }
+
         $durationMinutes = max(1, (int) ($appointmentType['duration_minutes'] ?? 30));
         $endDate = booking_add_minutes($startDate, $durationMinutes);
         $windowError = validate_appointment_window($providerId, $startDate, $endDate);
@@ -734,7 +761,8 @@ if ($action === 'month' && $method === 'GET') {
         $matchCount = count($matches);
         $notesValue = $notes !== '' ? $notes : null;
         $allowDuplicate = !empty($data['allow_duplicate']);
-        $needsVerification = ($matchCount > 0) && !$allowDuplicate;
+        // $needsVerification = ($matchCount > 0) && !$allowDuplicate; This logic only requires verification for existing customers
+        $needsVerification = true;
         $resolvedCustomerName = booking_resolve_customer_name($data, $customerEmail);
 
         if ($customerMode === 'existing') {
@@ -825,7 +853,7 @@ update_customer_meta((int) $customer['id'], booking_extract_client_meta($data));
     }
 
     if ($action === 'verify' && $method === 'POST') {
-        $data = json_decode(file_get_contents('php://input'), true) ?? [];
+        $data = normalize_json_input(file_get_contents('php://input'), ['answers']);
         $token = (string) ($data['csrf_token'] ?? '');
         if (!verify_csrf_token($token)) booking_api_response(['error' => 'csrf'], 400);
         booking_throttle('book_verify', 20, 600);

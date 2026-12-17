@@ -29,7 +29,7 @@ async function createInbox() {
   return { email: inbox.email_addr, sidToken: inbox.sid_token };
 }
 
-async function waitForConfirmationEmail(inbox, timeoutMs = 120_000) {
+async function waitForEmailLink(inbox, pageName, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {
@@ -50,9 +50,8 @@ async function waitForConfirmationEmail(inbox, timeoutMs = 120_000) {
         .replace(/&#x3D;/gi, '=')
         .replace(/&quot;/gi, '"');
       const match = decodedBody.match(
-        /(?:https?:\/\/[^"'<>\s]+)?confirm_appointment\.php\?[^"'<>\s]+/i
+        new RegExp(`(?:https?:\\/\\/[^"'<>\\s]+)?${pageName}\\.php\\?[^"'<>\\s]+`, 'i')
       );
-
       if (match) {
         return new URL(match[0], process.env.E2E_BASE_URL).toString();
       }
@@ -78,15 +77,81 @@ test('customer can book, confirm by email, and admin can sign in', async ({ page
 
   try {
     // Step 1: choose the first configured service and provider.
-    await page.goto('/booking.php');
+    await page.goto('booking.php');
+
+    console.log('Booking URL:', page.url());
+    console.log('Booking page title:', await page.title());
+
+    await expect(page).toHaveURL(/\/appointments\/booking\.php/);
+    await expect(page.locator('#appointmentTypeSelect')).toBeVisible();
+
     await expect(page.locator('#appointmentTypeSelect')).toBeVisible();
     await expect(page.locator('#providerSelect')).toBeVisible();
     await expect(page.locator('#appointmentTypeSelect option')).not.toHaveCount(0);
     await expect(page.locator('#providerSelect option')).not.toHaveCount(0);
+
+    page.on('pageerror', error => {
+        console.log('BROWSER ERROR:', error.message);
+    });
+
+    page.on('response', async response => {
+        if (response.url().includes('booking_api.php?action=month')) {
+            console.log('MONTH API STATUS:', response.status());
+            console.log('MONTH API URL:', response.url());
+
+            try {
+                const data = await response.json();
+                console.log('MONTH API RESPONSE:', JSON.stringify(data));
+            } catch {
+                console.log('MONTH API RESPONSE: Not JSON');
+            }
+        }
+    });
+
+    // Wait until booking page JavaScript has completed initialisation.
+    await expect(page.locator('#toast')).toContainText('Ready', {
+        timeout: 30_000
+    });
+
+    console.log('Booking page initialisation complete.');
+
+    console.log('Selected appointment type:',
+        await page.locator('#appointmentTypeSelect').inputValue()
+    );
+
+    console.log('Selected provider:',
+        await page.locator('#providerSelect').inputValue()
+    );
+
     await page.locator('#step1Continue').click();
 
     // Step 2: select the first available date and time.
-    const availableDate = page.locator('#monthsContainer [data-date].is-available').first();
+    // Wait until the calendar has finished loading and rendered its dates.
+    await expect(
+        page.locator('#monthsContainer .month-card').filter({
+            hasNotText: 'Loading calendar...'
+        }).first()
+    ).toBeVisible({ timeout: 30_000 });
+
+    // Wait for at least one genuinely available date.
+    await expect(
+        page.locator('#monthsContainer [data-date].is-available').first()
+    ).toBeVisible({ timeout: 30_000 });
+
+    console.log(
+        'CALENDAR CONTENT:',
+        await page.locator('#monthsContainer').innerText()
+    );
+
+    console.log(
+        'AVAILABLE DATES:',
+        await page.locator('#monthsContainer [data-date].is-available').count()
+    );
+
+    const availableDate = page.locator(
+        '#monthsContainer [data-date].is-available'
+    ).first();
+
     await expect(availableDate).toBeVisible({ timeout: 30_000 });
     await availableDate.click();
 
@@ -110,22 +175,44 @@ test('customer can book, confirm by email, and admin can sign in', async ({ page
 
     await page.locator('#step3Continue').click();
     await expect(page.locator('[data-panel="4"]')).toBeVisible();
+    const createResponse = page.waitForResponse(
+      r => r.url().includes('booking_api.php?action=create') && r.request().method() === 'POST'
+    );
     await page.locator('#confirmBookingBtn').click();
+    // The e-mail verification link must only be e-mailed, never returned to the browser.
+    const createBody = await (await createResponse).json();
+    expect(createBody).not.toHaveProperty('verify_url');
+    // The booking is now a request: the customer must verify by email first.
+    await expect(page.locator('#resultCard')).toContainText(
+        /verification request sent/i,
+        { timeout: 30_000 }
+    );
 
-    // The booking creates a pending email-verification appointment.
-    await expect(page.locator('#resultCard')).toContainText(/check your email|pending|verification/i, {
-      timeout: 30_000
-    });
+    // Step 4a: open the verification email link and confirm the customer.
+    const verifyUrl = await waitForEmailLink(inbox, 'verify_appointment');
+    const verifyResponse = page
+      .waitForResponse(
+        r => r.url().includes('booking_api.php?action=verify') && r.request().method() === 'POST',
+        { timeout: 15_000 }
+      )
+      .catch(() => null);
 
-    // Step 4: read the confirmation email through Guerrilla Mail's API.
-    confirmationUrl = await waitForConfirmationEmail(inbox);
+    await page.goto(verifyUrl);
+    await page.locator('#confirmBtn').click();                       // "Confirm customer and book"
+
+    const verifyRes = await verifyResponse;
+    console.log('VERIFY RESPONSE:', verifyRes ? `${verifyRes.status()} ${await verifyRes.text()}` : 'no request was sent');                   // "Confirm customer and book"
+    await expect(page.locator('#resultArea')).toContainText(/appointment confirmed/i, { timeout: 30_000 });
+
+    // Step 4b: the booking confirmation email arrives only after verification.
+    confirmationUrl = await waitForEmailLink(inbox, 'confirm_appointment');
     await page.goto(confirmationUrl);
     await expect(page.getByRole('heading', { name: /confirm or modify your appointment/i })).toBeVisible();
     await page.getByRole('button', { name: /^confirm appointment$/i }).click();
     await expect(page.getByText(/thanks for confirming your appointment/i)).toBeVisible();
 
     // Step 5: verify that the configured admin account can sign in.
-    await page.goto('/login.php');
+    await page.goto('login.php');
     await page.locator('#email').fill(adminUsername);
     await page.locator('#password').fill(adminPassword);
     await page.getByRole('button', { name: /sign in/i }).click();
