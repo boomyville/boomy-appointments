@@ -40,6 +40,10 @@ if ($code !== '') {
                 $feedbackClass = 'success';
             } elseif ($action === 'delete') {
                 if (delete_appointment((int) $appointment['id'])) {
+                    // Deleting from this page is how the customer cancels, so tell the admin
+                    if (strtolower(trim((string) ($appointment['status'] ?? ''))) !== 'cancelled') {
+                        send_admin_cancellation_notification_email($appointment);
+                    }
                     $feedbackMessage = 'Your appointment has been deleted. Please book a new appointment if you still need one.';
                     $feedbackClass = 'success';
                     $appointment = null;
@@ -82,6 +86,7 @@ if ($multi) {
                 $done++;
             } elseif ($action === 'delete' && in_array($itemStatus, ['booked', 'confirmed'], true)) {
                 if (delete_appointment((int) $item['id'])) {
+                    send_admin_cancellation_notification_email($item);
                     $done++;
                 } else {
                     $failed++;

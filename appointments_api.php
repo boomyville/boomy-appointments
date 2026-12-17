@@ -167,6 +167,8 @@ try {
         $storageStatus = $currentStatusValue === 'no show' ? 'no_show' : $currentStatusValue;
         $isStaffUser = ($role === 'admin' || $role === 'provider');
 
+        $previousStatus = (string) (get_appointment_by_id($appointmentId)['status'] ?? '');
+
         $result = update_appointment(
             $appointmentId, 
             $selectedCustomerId, 
@@ -193,6 +195,11 @@ try {
             }
             echo json_encode($result);
             exit;
+        }
+
+        // Notify only on the change to cancelled, not on later edits of a cancelled appointment
+        if ($previousStatus !== 'cancelled' && ($result['status'] ?? '') === 'cancelled') {
+            send_admin_cancellation_notification_email($result, $user);
         }
 
         // Only touch answers when the client sent them (drag/drop and status updates do not)
@@ -234,6 +241,13 @@ try {
             http_response_code(500);
             echo json_encode(['error' => 'Failed to delete appointment']);
             exit;
+        }
+
+        // Deleting an upcoming, still active appointment is a cancellation. Tidying up old or cancelled ones is not.
+        $timezone = new DateTimeZone(get_app_timezone_name());
+        if (!in_array($appointment['status'] ?? '', ['cancelled', 'completed', 'no_show'], true)
+            && new DateTimeImmutable((string) $appointment['start_time'], $timezone) > new DateTimeImmutable('now', $timezone)) {
+            send_admin_cancellation_notification_email($appointment, $user);
         }
 
         echo json_encode(['ok' => true, 'deleted' => true, 'appointment_id' => $appointmentId]);

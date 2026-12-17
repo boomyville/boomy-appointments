@@ -100,6 +100,7 @@ $mail_from_address = get_setting('mail_from_address', '');
 $mail_from_name = get_setting('mail_from_name', APP_NAME ?? 'Boomy Appointments');
 $notify_admin_on_booking = (int) get_setting('notify_admin_on_booking', '0');
 $notify_admin_on_cancel = (int) get_setting('notify_admin_on_cancel', '0');
+$notify_admin_on_staff_cancel = (int) get_setting('notify_admin_on_staff_cancel', '0');
 
 // Authentication settings
 $password_min_length = (int) get_setting('password_min_length', '8');
@@ -535,7 +536,15 @@ $reminder_email_message = get_setting('reminder_email_message', '');
           <strong>Email the admin when a customer cancels an appointment</strong>
         </label>
         <p style="font-size: 0.9em; color: #666; margin-top: 4px;">
-          Sends a notification to the <strong>Organisation Email</strong> when a customer cancels using the link in their reminder or confirmation email. Cancellations made by staff in the calendar do not send an email.
+          Sends a notification to the <strong>Organisation Email</strong> when a customer cancels using the link in their reminder or confirmation email. Cancellations made by staff are covered by the option below.
+        </p>
+        <label style="margin-top: 12px;">
+          <input type="hidden" name="notify_admin_on_staff_cancel" value="0">
+          <input type="checkbox" name="notify_admin_on_staff_cancel" value="1" <?php echo $notify_admin_on_staff_cancel === 1 ? 'checked' : ''; ?>>
+          <strong>Email the admin when staff cancel an appointment</strong>
+        </label>
+        <p style="font-size: 0.9em; color: #666; margin-top: 4px;">
+          Sends a notification to the <strong>Organisation Email</strong> when an admin or provider sets an appointment to cancelled, or deletes an upcoming one.
         </p>
       </fieldset>
       <fieldset class="field-group">
