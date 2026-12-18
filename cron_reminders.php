@@ -186,7 +186,7 @@ $bodyHtml = '
         . "To cancel your appointment visit:\n{$cancelUrl}\n\n"
         . ($orgEmail !== '' ? "Questions? Contact us: {$orgEmail}" . ($orgPhone !== '' ? " / {$orgPhone}" : '') . "\n" : '');
         
-    $sendResult = send_email($toEmail, $subject, $bodyHtml, $bodyPlain);
+    $sendResult = send_email($toEmail, $subject, $bodyHtml, $bodyPlain, ['customer_name' => $toName, 'appointment_time' => (string) $appt['start_time']]);
 
     if ($sendResult === true) {
         // Mark as sent — a sentinel row in verification, no code needed for lookup,

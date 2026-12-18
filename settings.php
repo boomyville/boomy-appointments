@@ -1135,11 +1135,11 @@ async function loadEmailLogs() {
     if (!logs.length) return;
     const table = document.createElement('table');
     table.style.width = '100%';
-    table.innerHTML = '<thead><tr><th>Date / time</th><th>Recipient</th><th>Subject</th><th>Status</th><th>Error</th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>Date / time</th><th>Recipient</th><th>Customer</th><th>Appointment</th><th>Subject</th><th>Status</th><th>Error</th></tr></thead>';
     const tbody = document.createElement('tbody');
     logs.forEach(log => {
       const row = document.createElement('tr');
-      [log.sent_at, log.recipient, log.subject, log.status, log.error_message || ''].forEach(value => {
+      [log.sent_at, log.recipient, log.customer_name || '', log.appointment_time || '', log.subject, log.status, log.error_message || ''].forEach(value => {
         const cell = document.createElement('td');
         cell.textContent = value == null ? '' : String(value);
         row.appendChild(cell);

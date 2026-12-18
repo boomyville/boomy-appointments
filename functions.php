@@ -1271,11 +1271,11 @@ function email_is_configured(): bool
     return true;
 }
 
-function send_email(string $to_email, string $subject, string $body_html, string $body_plain = ''): array|bool
+function send_email(string $to_email, string $subject, string $body_html, string $body_plain = '', array $logContext = []): array|bool
 {
     // If basic email configuration isn't present, silently skip sending
     if (!email_is_configured()) {
-        record_email_log($to_email, $subject, 'failed', 'Email transport is not configured');
+        record_email_log($to_email, $subject, 'failed', 'Email transport is not configured', $logContext);
         return false;
     }
     // Get SMTP settings from database
@@ -1336,19 +1336,19 @@ function send_email(string $to_email, string $subject, string $body_html, string
         $debug[] = "  - wget https://raw.githubusercontent.com/PHPMailer/PHPMailer/master/src/PHPMailer.php -O phpmailer/PHPMailer.php";
         $debug[] = "  - wget https://raw.githubusercontent.com/PHPMailer/PHPMailer/master/src/SMTP.php -O phpmailer/SMTP.php";
         $debug[] = "  - wget https://raw.githubusercontent.com/PHPMailer/PHPMailer/master/src/Exception.php -O phpmailer/Exception.php";
-        record_email_log($to_email, $subject, 'failed', 'PHPMailer library not found');
+        record_email_log($to_email, $subject, 'failed', 'PHPMailer library not found', $logContext);
         return $debug;
     }
     
     // Validate SMTP settings
     if (!$smtp_host) {
         $debug[] = "❌ ERROR: SMTP Host not configured";
-        record_email_log($to_email, $subject, 'failed', 'SMTP host not configured');
+        record_email_log($to_email, $subject, 'failed', 'SMTP host not configured', $logContext);
         return $debug;
     }
     if (!$mail_from_address) {
         $debug[] = "❌ ERROR: From email address not configured";
-        record_email_log($to_email, $subject, 'failed', 'From email address not configured');
+        record_email_log($to_email, $subject, 'failed', 'From email address not configured', $logContext);
         return $debug;
     }
     
@@ -1391,40 +1391,75 @@ function send_email(string $to_email, string $subject, string $body_html, string
         $debug[] = "Sending email...";
         if ($mail->send()) {
             $debug[] = "✓ Email sent successfully";
-            record_email_log($to_email, $subject, 'sent');
+            record_email_log($to_email, $subject, 'sent', null, $logContext);
             return true;
         } else {
             $debug[] = "❌ ERROR: " . $mail->ErrorInfo;
-            record_email_log($to_email, $subject, 'failed', $mail->ErrorInfo);
+            record_email_log($to_email, $subject, 'failed', $mail->ErrorInfo, $logContext);
             return $debug;
         }
     } catch (\Exception $e) {
         $debug[] = "❌ EXCEPTION: " . $e->getMessage();
-        record_email_log($to_email, $subject, 'failed', $e->getMessage());
+        record_email_log($to_email, $subject, 'failed', $e->getMessage(), $logContext);
         return $debug;
     }
 }
 
-function record_email_log(string $recipient, string $subject, string $status, ?string $error = null): void
+/** Creates the email log table and adds the customer / appointment columns on older installs. */
+function ensure_email_log_schema(PDO $db): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $db->exec("CREATE TABLE IF NOT EXISTS email_logs (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        recipient VARCHAR(254) NOT NULL,
+        subject VARCHAR(255) NOT NULL DEFAULT '',
+        status VARCHAR(16) NOT NULL DEFAULT 'sent',
+        error_message VARCHAR(500) NULL,
+        customer_name VARCHAR(191) NULL,
+        appointment_time DATETIME NULL,
+        sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        KEY idx_email_logs_sent_at (sent_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $have = $db->query("SHOW COLUMNS FROM email_logs LIKE 'customer_name'")->fetch();
+    if (!$have) {
+        $db->exec("ALTER TABLE email_logs ADD COLUMN customer_name VARCHAR(191) NULL AFTER error_message, ADD COLUMN appointment_time DATETIME NULL AFTER customer_name");
+    }
+    $done = true;
+}
+
+/** Customer name and appointment start for an appointment row, to stamp on its email log entries. */
+function email_log_context(array $appointment): array
+{
+    $name = '';
+    $customerId = (int) ($appointment['customer_id'] ?? 0);
+    if ($customerId > 0) {
+        $customer = get_customer_by_id($customerId);
+        $name = trim((string) ($customer['full_name'] ?? ''));
+    }
+    $start = trim((string) ($appointment['start_time'] ?? ''));
+    return ['customer_name' => $name, 'appointment_time' => $start];
+}
+
+/** $context may carry 'customer_name' and 'appointment_time' (a database datetime) when the email is about an appointment. */
+function record_email_log(string $recipient, string $subject, string $status, ?string $error = null, array $context = []): void
 {
     try {
         $db = get_db();
-        $db->exec("CREATE TABLE IF NOT EXISTS email_logs (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            recipient VARCHAR(254) NOT NULL,
-            subject VARCHAR(255) NOT NULL DEFAULT '',
-            status VARCHAR(16) NOT NULL DEFAULT 'sent',
-            error_message VARCHAR(500) NULL,
-            sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            KEY idx_email_logs_sent_at (sent_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $stmt = $db->prepare('INSERT INTO email_logs (recipient, subject, status, error_message, sent_at) VALUES (?, ?, ?, ?, NOW())');
+        ensure_email_log_schema($db);
+        $name = trim((string) ($context['customer_name'] ?? ''));
+        $time = trim((string) ($context['appointment_time'] ?? ''));
+        $stmt = $db->prepare('INSERT INTO email_logs (recipient, subject, status, error_message, customer_name, appointment_time, sent_at) VALUES (?, ?, ?, ?, ?, ?, NOW())');
         $stmt->execute([
             substr(trim($recipient), 0, 254),
             substr(trim($subject), 0, 255),
             $status === 'sent' ? 'sent' : 'failed',
             $error !== null ? substr(trim($error), 0, 500) : null,
+            $name !== '' ? mb_substr($name, 0, 191) : null,
+            $time !== '' ? $time : null,
         ]);
     } catch (Throwable $e) {
         // Logging must never interfere with the email or appointment operation.
@@ -2076,7 +2111,7 @@ function send_appointment_confirmation_email(int $appointmentId): array
         . ($customMessage !== '' ? "{$customMessage}\n\n" : '')
         . "Confirm or modify your appointment: {$appointmentUrl}\n";
 
-    $sendResult = send_email($customerEmail, $subject, $body_html, $body_plain);
+    $sendResult = send_email($customerEmail, $subject, $body_html, $body_plain, email_log_context($appointment));
     if ($sendResult === true) {
         return ['ok' => true, 'sent' => true];
     }
@@ -2151,7 +2186,7 @@ function send_admin_booking_notification_email(array $appointment, bool $pending
         . "Email: " . ($customerEmail !== '' ? $customerEmail : 'Not recorded') . "\n"
         . "Mobile: " . ($customerMobile !== '' ? $customerMobile : 'Not recorded') . "\n";
 
-    $sendResult = send_email($adminEmail, $subject, $body_html, $body_plain);
+    $sendResult = send_email($adminEmail, $subject, $body_html, $body_plain, email_log_context($appointment));
     if ($sendResult === true) {
         return ['ok' => true, 'sent' => true];
     }
@@ -2177,7 +2212,7 @@ function send_admin_cancellation_notification_email(array $appointment, ?array $
 
     $fail = function (string $reason, bool $alreadyLogged = false) use (&$adminEmail, &$subject, $appointment): array {
         if (!$alreadyLogged) {
-            record_email_log($adminEmail ?: '(not set)', $subject, 'failed', $reason);
+            record_email_log($adminEmail ?: '(not set)', $subject, 'failed', $reason, email_log_context($appointment));
         }
         error_log('Admin cancellation notification failed (appointment ' . (int) ($appointment['id'] ?? 0) . '): ' . $reason);
         return ['ok' => false, 'error' => $reason];
@@ -2244,7 +2279,7 @@ function send_admin_cancellation_notification_email(array $appointment, ?array $
             . "Email: {$customerEmail}\n"
             . "Mobile: {$customerMobile}\n";
 
-        $sendResult = send_email($adminEmail, $subject, $body_html, $body_plain);
+        $sendResult = send_email($adminEmail, $subject, $body_html, $body_plain, email_log_context($appointment));
         if ($sendResult === true) {
             return ['ok' => true, 'sent' => true];
         }

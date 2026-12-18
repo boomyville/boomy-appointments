@@ -511,7 +511,7 @@ function booking_send_verification_email(array $appointment, array $provider, ar
     $recipient = trim((string) ($customer['email'] ?? ''));
     if ($recipient === '') return false;
 
-    return send_email($recipient, $subject, $bodyHtml, $bodyPlain) === true;
+    return send_email($recipient, $subject, $bodyHtml, $bodyPlain, email_log_context($appointment)) === true;
 }
 
 function booking_send_confirmation_email(array $appointment): bool
