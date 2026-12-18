@@ -40,11 +40,12 @@ test('a booked slot disappears, cannot be double booked, and returns when the bo
 
   try {
     const init = await H.getInit(api);
-    const found = await H.findFreeSlots(api, init, { count: 12 });
+    // Stay a week away from today and away from 3pm: the clinic's own staff (and anyone testing by
+    // hand while this runs) book near-term and mid-afternoon slots. A staff booking made on top of our
+    // pending one makes the verify step below fail with "Booking overlaps an existing appointment".
+    const found = await H.findFreeSlots(api, init, { count: 12, skipDays: 7 });
     test.skip(!found, 'No free slots found in the next two months');
-
-    // Prefer a 3pm slot like a real customer would; otherwise take the first one.
-    const slot = found.slots.find(s => /\s15:00:00$/.test(s.value)) || found.slots[0];
+    const slot = found.slots.find(s => !/\s15:\d\d:\d\d$/.test(s.value)) || found.slots[0];
     const { providerId, appointmentTypeId } = found;
     const inbox = await H.createInbox();
 
@@ -141,8 +142,12 @@ test('the "max active bookings" limit locks the booking page', async ({ page }) 
     test.skip(limit < 1, 'prevent_same_user_booking is 0 (limit switched off)');
     test.skip(limit > 8, `The limit is ${limit}; too many bookings to create in a test run`);
 
-    const found = await H.findFreeSlots(api, init, { count: limit + 1 });
-    test.skip(!found || found.slots.length < limit + 1, `Need ${limit + 1} free slots to test the limit`);
+    // Slots are listed before anything is booked, so two neighbouring ones can overlap each other when
+    // the appointment is longer than the slot step (e.g. 45 minute visits offered every 30 minutes).
+    // Booking the second would then be refused as an overlap with our own first booking. One slot per
+    // day can never overlap. A week's gap keeps us away from slots staff book by hand.
+    const found = await H.findFreeSlots(api, init, { count: limit + 1, skipDays: 7, onePerDay: true });
+    test.skip(!found || found.slots.length < limit + 1, `Need ${limit + 1} free slots on different days to test the limit`);
     const inbox = await H.createInbox();
 
     const check = async () => {

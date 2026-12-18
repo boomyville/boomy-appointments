@@ -71,11 +71,15 @@ function passkey_decode(mixed $value): string
 }
 
 /** Returns the pending challenge once. It cannot be replayed. */
-function passkey_take_challenge(string $key): array
+function passkey_take_challenge(string $key, ?string $logAs = null): array
 {
     $pending = $_SESSION[$key] ?? null;
     unset($_SESSION[$key]);
     if (!$pending || $pending['expires'] < time()) {
+        if ($logAs !== null) {
+            // A sign-in with no (or an expired) challenge is either a stale tab or someone calling the endpoint directly.
+            insert_login_attempt($logAs, false, 'passkey');
+        }
         passkey_respond(['error' => 'The request timed out. Please try again.'], 400);
     }
     return $pending;
@@ -131,7 +135,7 @@ try {
             header('Retry-After: 900');
             passkey_respond(['error' => 'Too many failed login attempts. Please wait 15 minutes and try again.'], 429);
         }
-        $pending = passkey_take_challenge('passkey_login');
+        $pending = passkey_take_challenge('passkey_login', '(expired passkey request)');
         $row = null;
         try {
             $stmt = $db->prepare('SELECT p.id AS passkey_id, p.public_key, p.sign_count, u.id, u.email, u.full_name, u.role

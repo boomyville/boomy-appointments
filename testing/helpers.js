@@ -68,9 +68,10 @@ function randomMobile() {
 /**
  * Walks the same public endpoints the booking page uses and returns free slots.
  * The first available day is skipped on purpose so we stay out of the way of booking.spec.js and of
- * anything a real customer is about to book.
+ * anything a real customer is about to book. onePerDay returns at most one slot per date, so the slots
+ * cannot overlap each other (neighbouring slots do when the visit is longer than the slot step).
  */
-async function findFreeSlots(api, init, { count = 1, skipDays = 1 } = {}) {
+async function findFreeSlots(api, init, { count = 1, skipDays = 1, onePerDay = false } = {}) {
   const months = [init.month_start, init.next_month_start]
     .filter(Boolean)
     .map(d => d.slice(0, 7));
@@ -101,6 +102,7 @@ async function findFreeSlots(api, init, { count = 1, skipDays = 1 } = {}) {
             if (slots.length >= count) {
               return { providerId: provider.id, appointmentTypeId: type.id, slots };
             }
+            if (onePerDay) break; // one slot per day can never overlap another one we pick
           }
         }
       }

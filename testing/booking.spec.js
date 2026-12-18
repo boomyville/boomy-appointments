@@ -215,7 +215,9 @@ test('customer can book, confirm by email, and admin can sign in', async ({ page
     await page.goto('login.php');
     await page.locator('#email').fill(adminUsername);
     await page.locator('#password').fill(adminPassword);
-    await page.getByRole('button', { name: /sign in/i }).click();
+    // Exact match: the login page also has a "Sign in with a passkey" button, which /sign in/i would
+    // match too (Playwright strict mode then refuses to click either).
+    await page.getByRole('button', { name: /^sign in$/i }).click();
     await expect(page).toHaveURL(/admin\.php(?:$|[?#])/, { timeout: 20_000 });
     await expect(page).toHaveTitle(/admin dashboard/i);
   } finally {

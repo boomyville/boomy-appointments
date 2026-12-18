@@ -101,7 +101,10 @@ test.describe('CSRF protection', () => {
       test.skip(!customerId, 'could not read the probe customer id');
 
       const res = await H.postJson(admin, 'customers_api.php?action=delete', { customer_id: customerId });
+      // Insist on a CSRF refusal specifically. Any other 400/403 (permission, firewall, rate limit)
+      // would make this "known gap" test pass for the wrong reason and be reported as a failure.
       expect([400, 403], 'a delete without a CSRF token must be refused').toContain(res.status());
+      expect(await res.text(), 'the refusal must be about the CSRF token').toMatch(/csrf/i);
       customerId = null; // refused, so the customer still exists and the sweep below removes it
     } finally {
       await H.sweepPlaywrightData(admin).catch(() => {});

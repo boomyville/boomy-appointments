@@ -90,6 +90,17 @@ function get_db(): PDO
     ];
     $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
 
+    // Make NOW() / CURRENT_TIMESTAMP use the same clock as PHP (the app time zone from config.php).
+    // Without this the database server's own zone (often UTC/GMT on a cloud host) is used, so rows
+    // stamped by SQL (email logs, login attempts, passkey use, token expiry) disagree with PHP's date().
+    // A numeric offset is used because named zones need MariaDB's time zone tables to be loaded.
+    try {
+        $offset = (new DateTimeImmutable('now', new DateTimeZone(get_app_timezone_name())))->format('P');
+        $pdo->exec("SET time_zone = '" . $offset . "'");
+    } catch (Throwable $e) {
+        error_log('get_db: could not set the database time zone: ' . $e->getMessage());
+    }
+
     // Only run schema checks if not already confirmed this session
     if (empty($_SESSION['schema_checked'])) {
         ensure_customer_schema($pdo);
@@ -995,7 +1006,8 @@ function insert_login_attempt(?string $username, bool $success, string $method =
         $ua = $_SERVER['HTTP_USER_AGENT'] ?? null;
         $stmt->execute([$ip ?: null, $username ?: null, $success ? 1 : 0, $ua, $method]);
     } catch (Throwable $e) {
-        // swallow errors; logging should not break auth
+        // Logging must never break sign-in, but a silent failure hides every attempt from the Logs tab.
+        error_log('insert_login_attempt (' . $method . ') failed: ' . $e->getMessage());
     }
 }
 
